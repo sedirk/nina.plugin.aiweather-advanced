@@ -21,11 +21,13 @@ namespace AIWeather.Services
         public const string PaidProviderId = "Gemini";
         public const string FreeProviderId = "GeminiFree";
         public const string FreeProviderDisplayName = "Gemini Free";
+        public const string HydrogenModelId = "gemini-4-hydrogen";
 
         public static IReadOnlyList<string> DefaultFreeModelOrder { get; } = new[]
         {
             "gemini-3.5-flash-lite",
             "gemini-3.1-flash-lite",
+            HydrogenModelId,
             "gemini-3.8-flash",
             "gemini-3.7-flash",
             "gemini-3.6-flash",
@@ -72,14 +74,12 @@ namespace AIWeather.Services
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            // The queue is reorderable, not destructive. Append newly introduced defaults
-            // after an upgrade so an older saved order cannot silently lose coverage.
+            // Preserve the saved order and insert missing defaults before their next
+            // known successor so existing profiles gain newly supported models.
             foreach (var model in DefaultFreeModelOrder)
             {
                 if (!configured.Contains(model, StringComparer.OrdinalIgnoreCase))
                 {
-                    // Insert new defaults before the next known model. Existing custom
-                    // ordering remains intact, including a manually moved 3.8 entry.
                     var successors = DefaultFreeModelOrder.SkipWhile(item => item != model).Skip(1);
                     var next = successors.FirstOrDefault(item => configured.Contains(item, StringComparer.OrdinalIgnoreCase));
                     var index = next == null ? -1 : configured.FindIndex(item => string.Equals(item, next, StringComparison.OrdinalIgnoreCase));

@@ -79,6 +79,6 @@
   },
   "preprocessing": "System.Drawing Bitmap decoded, Graphics.DrawImage Bilinear + PixelOffsetMode.Half matching Sky Sentinel 1.36.0.1; NCHW float32 RGB after channel normalization.",
   "validation": "skysentinel_mobilenetv3_v2.metrics.json",
-  "labels": "Teacher labels with machine visual review of large disagreements on this camera. Station deployment has not been changed.",
+  "labels": "Teacher labels with machine visual review of large disagreements on this camera.",
   "limitations": "No positive rain samples on the validation or test nights. Cloud MAE improved; at 80% cloud threshold false-safe counts increased from 6 to 11 on 488 test frames. Static thresholds, no temporal hysteresis or external sensors."
 }

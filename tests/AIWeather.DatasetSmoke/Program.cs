@@ -1135,6 +1135,7 @@ internal static class Program
         {
             "gemini-3.5-flash-lite",
             "gemini-3.1-flash-lite",
+            "gemini-4-hydrogen",
             "gemini-3.8-flash",
             "gemini-3.7-flash",
             "gemini-3.6-flash",
@@ -2386,9 +2387,11 @@ internal static class Program
                 $"Local ONNX cloud MAE is unexpectedly high: {absoluteErrors.Average():F3}");
             Assert(conditionCorrect / (double)labels.Length >= 0.65,
                 $"Local ONNX condition accuracy is unexpectedly low: {conditionCorrect / (double)labels.Length:P2}");
-            Assert(pythonDeltas.Count == 0 ||
-                (pythonDeltas.Average() < 2.0 && pythonDeltas[^1] < 15.0),
-                $"C#/Python preprocessing parity drift is too high: {pythonDeltas.Average():F3}");
+            if (pythonDeltas.Count > 0)
+            {
+                Assert(pythonDeltas.Average() < 2.0 && pythonDeltas[^1] < 15.0,
+                    $"C#/Python preprocessing parity drift is too high: {pythonDeltas.Average():F3}");
+            }
 
             return 0;
         }

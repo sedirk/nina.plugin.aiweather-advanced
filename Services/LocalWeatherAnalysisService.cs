@@ -26,8 +26,8 @@ namespace AIWeather.Services
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     public class LocalWeatherAnalysisService : IWeatherAnalysisService
     {
-        internal const string ModelFileName = "aiweather_mobilenetv3_test_v1.onnx";
-        internal const string ModelSha256 = "C9283C12CEA58889E3411A2E3FC6041A440B8B1311C99C126E43265AB3916630";
+        internal const string ModelFileName = "skysentinel_mobilenetv3_v2.onnx";
+        internal const string ModelSha256 = "A87A7FB6F3068A53EE677E8D6A53A65C2B43920323A18CCAD10D51E124AD3B7D";
 
         private const string InputName = "image";
         private const string CloudOutputName = "cloud_coverage_pct";
@@ -199,10 +199,8 @@ namespace AIWeather.Services
             var rainDetected = rainProbability >= RainFogThreshold;
             var fogDetected = !rainDetected && fogProbability >= RainFogThreshold;
 
-            // Rain/Fog are decided by their dedicated binary heads. With only two rainy
-            // samples in this feasibility dataset, a six-way argmax can otherwise produce
-            // unsafe false alarms. Ordinary cloud labels are derived from the better-
-            // calibrated regression output (73% validation accuracy on the held-out split).
+            // Rain and fog use their dedicated binary heads. Other conditions use the
+            // coverage bins used to evaluate the model for this camera.
             var condition = rainDetected
                 ? WeatherCondition.Rainy
                 : fogDetected

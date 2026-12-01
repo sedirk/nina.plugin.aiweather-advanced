@@ -68,11 +68,11 @@
     <Content Include="LICENSE;NOTICE;LICENSE-MIT-legacy">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="ModelAssets\aiweather_mobilenetv3_test_v1.onnx">
-      <Link>models\aiweather_mobilenetv3_test_v1.onnx</Link>
+    <Content Include="ModelAssets\skysentinel_mobilenetv3_v2.onnx;ModelAssets\skysentinel_mobilenetv3_v2.metrics.json">
+      <Link>models\%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="ModelAssets\model_metadata.json">
+    <Content Include="ModelAssets\skysentinel_mobilenetv3_v2.metadata.json">
       <Link>models\model_metadata.json</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

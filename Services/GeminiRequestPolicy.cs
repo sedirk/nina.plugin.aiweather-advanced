@@ -13,7 +13,7 @@ namespace AIWeather.Services
         /// <summary>Gemini 3.x and the -latest alias: output budget and JSON output only.</summary>
         Lean = 1,
 
-        /// <summary>Last resort for any model: the output budget alone.</summary>
+        /// <summary>Last resort for any model: omit optional controls and use the model's usual output budget.</summary>
         Bare = 2,
     }
 
@@ -23,6 +23,23 @@ namespace AIWeather.Services
     public static class GeminiRequestPolicy
     {
         public const int DefaultMaxOutputTokens = 8192;
+
+        private static readonly object WeatherResponseSchema = new
+        {
+            type = "OBJECT",
+            properties = new
+            {
+                condition = new { type = "STRING", @enum = Enum.GetNames<Models.WeatherCondition>() },
+                cloudCoverage = new { type = "NUMBER", minimum = 0, maximum = 100 },
+                rainDetected = new { type = "BOOLEAN" },
+                fogDetected = new { type = "BOOLEAN" },
+                isSafe = new { type = "BOOLEAN" },
+                description = new { type = "STRING" },
+                confidence = new { type = "NUMBER", minimum = 0, maximum = 100 }
+            },
+            required = new[] { "condition", "cloudCoverage", "rainDetected", "fogDetected", "isSafe", "description", "confidence" }
+        };
+
         public static GeminiRequestProfile StartingProfileFor(string? modelName)
         {
             return !string.IsNullOrEmpty(modelName) && Regex.IsMatch(modelName, @"gemini-[12]\.", RegexOptions.IgnoreCase)
@@ -85,20 +102,28 @@ namespace AIWeather.Services
         }
 
         /// <summary>
-        /// Build the request for one image in the given shape. The budget always travels;
-        /// JSON output is requested where the shape allows it, so the model does not wrap
-        /// the object in prose; temperature and the thinking budget only in the 1.x/2.x shape.
+        /// Build the request for one image in the given shape.
         /// </summary>
         public static string BuildRequestBody(string promptText, string base64Image, GeminiRequestProfile profile, int maxOutputTokens)
+            => BuildRequestBody(promptText, base64Image, profile, maxOutputTokens, modelName: null);
+
+        internal static string BuildRequestBody(string promptText, string base64Image, GeminiRequestProfile profile, int maxOutputTokens, string? modelName)
         {
-            var generationConfig = new Dictionary<string, object>
-            {
-                ["maxOutputTokens"] = maxOutputTokens,
-            };
+            var isHydrogen = string.Equals(modelName, GeminiProviderProfile.HydrogenModelId, StringComparison.OrdinalIgnoreCase);
+            var generationConfig = new Dictionary<string, object>();
+            // Hydrogen shares output and reasoning tokens. Let it use its native
+            // synchronous budget, including after a 400 switches it to the bare shape.
+            if (!isHydrogen)
+                generationConfig["maxOutputTokens"] = maxOutputTokens;
 
             if (profile != GeminiRequestProfile.Bare)
             {
                 generationConfig["responseMimeType"] = "application/json";
+                if (isHydrogen)
+                {
+                    generationConfig["thinkingConfig"] = new { thinkingLevel = "LOW" };
+                    generationConfig["responseSchema"] = WeatherResponseSchema;
+                }
             }
 
             if (profile == GeminiRequestProfile.Gemini2)

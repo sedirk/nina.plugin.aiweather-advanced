@@ -9,7 +9,7 @@ namespace AIWeather.Services
     internal static class AnalysisMetadata
     {
         public const string LocalHeuristicModelVersion = "local-heuristic-v1";
-        public const string LocalOnnxModelVersion = "aiweather-mobilenetv3-test-v1";
+        public const string LocalOnnxModelVersion = "skysentinel-mobilenetv3-v2";
 
         public static AnalysisProvenance Local(
             long latencyMilliseconds,

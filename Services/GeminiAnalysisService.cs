@@ -247,7 +247,7 @@ namespace AIWeather.Services
                     promptText = promptPrefix + "\n" + promptText;
 
                 var serializedPayload = GeminiRequestPolicy.BuildRequestBody(
-                    promptText, base64Image, _requestProfile, GeminiRequestPolicy.DefaultMaxOutputTokens);
+                    promptText, base64Image, _requestProfile, GeminiRequestPolicy.DefaultMaxOutputTokens, currentModel);
 
                 // Every service instance performs exactly one request. Gemini Free creates
                 // one instance per pool entry and owns model ordering/cycles outside this

@@ -90,6 +90,52 @@ public class GeminiFreePoolIntegrationTest
     }
 
     [Test]
+    public async Task HydrogenUsesStructuredWeatherOutputWhenBothLiteModelsReachQuota()
+    {
+        using var f = new Fixture((model, _) => model switch
+        {
+            First or Second => (429, DailyQuota),
+            "gemini-4-hydrogen" => (200, Success),
+            _ => throw new InvalidOperationException($"Unexpected model {model}")
+        });
+        await f.Pool.InitializeAsync();
+        using var image = new Bitmap(16, 16);
+        var result = await f.Pool.TryAnalyzeOnlineOnlyAsync(image);
+        result.Success.Should().BeTrue();
+        result.Provenance.Model.Should().Be("gemini-4-hydrogen");
+        f.Handler.Models.Should().Equal(First, Second, "gemini-4-hydrogen");
+
+        using var request = JsonDocument.Parse(f.Handler.Bodies.Last());
+        var config = request.RootElement.GetProperty("generationConfig");
+        config.TryGetProperty("maxOutputTokens", out _).Should().BeFalse();
+        config.GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString().Should().Be("LOW");
+        config.GetProperty("responseMimeType").GetString().Should().Be("application/json");
+        var schema = config.GetProperty("responseSchema");
+        schema.GetProperty("required").EnumerateArray().Select(key => key.GetString())
+            .Should().BeEquivalentTo("condition", "cloudCoverage", "rainDetected", "fogDetected", "isSafe", "description", "confidence");
+        schema.GetProperty("properties").GetProperty("condition").GetProperty("enum").EnumerateArray()
+            .Select(value => value.GetString()).Should().Contain("Unknown");
+    }
+
+    [Test]
+    public async Task UnavailableHydrogenContinuesTo38AfterBothLiteQuotas()
+    {
+        using var f = new Fixture((model, _) => model switch
+        {
+            First or Second => (429, DailyQuota),
+            "gemini-4-hydrogen" => (404, "{}"),
+            "gemini-3.8-flash" => (200, Success),
+            _ => throw new InvalidOperationException($"Unexpected model {model}")
+        });
+        await f.Pool.InitializeAsync();
+        using var image = new Bitmap(16, 16);
+        var result = await f.Pool.TryAnalyzeOnlineOnlyAsync(image);
+        result.Success.Should().BeTrue();
+        f.Handler.Models.Should().Equal(First, Second, "gemini-4-hydrogen", "gemini-3.8-flash");
+        result.Provenance.Model.Should().Be("gemini-3.8-flash");
+    }
+
+    [Test]
     public void CallerCancellationStopsThePoolWithoutTryingTheNextModel()
     {
         using var cancellation = new CancellationTokenSource();
@@ -184,12 +230,20 @@ public class GeminiFreePoolIntegrationTest
     }
 
     [Test]
-    public void UpgradeInserts38Before37WithoutChangingExistingCustomOrder()
+    public void UpgradeInsertsHydrogenAnd38WithoutChangingExistingCustomOrder()
     {
         var old = new[] { Second, First, "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash" };
         var upgraded = GeminiProviderProfile.ParseFreeModelOrder(string.Join("\n", old));
-        upgraded.Should().Equal(Second, First, "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash");
+        upgraded.Should().Equal(Second, First, "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash");
         var custom = upgraded.Reverse().ToArray();
         GeminiProviderProfile.ParseFreeModelOrder(string.Join("\n", custom)).Should().Equal(custom);
+    }
+
+    [Test]
+    public void UpgradeInsertsHydrogenImmediatelyBeforeManuallyReordered38()
+    {
+        var old = new[] { "gemini-3.7-flash", Second, "gemini-custom", "gemini-3.8-flash", First, "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash" };
+        var upgraded = GeminiProviderProfile.ParseFreeModelOrder(string.Join("\n", old));
+        upgraded.Should().Equal("gemini-3.7-flash", Second, "gemini-custom", "gemini-4-hydrogen", "gemini-3.8-flash", First, "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash");
     }
 }

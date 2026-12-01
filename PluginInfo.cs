@@ -6,7 +6,7 @@ namespace AIWeather
     public static class PluginInfo
     {
         public const string PLUGIN_NAME = "Sky Sentinel";
-        public const string PLUGIN_VERSION = "1.36.0.1";
+        public const string PLUGIN_VERSION = "1.37.0.0";
         public const string PLUGIN_AUTHOR = "sedirk";
         public const string PLUGIN_DESCRIPTION = "AI-powered all-sky camera weather monitoring with automatic safety protection";
         

@@ -132,7 +132,7 @@ namespace AIWeather.Models
         public DateTime? LastWriteUtc { get; init; }
         public double? LastTeacherStudentDifference { get; init; }
         public string LastTeacher { get; init; } = "none";
-        public string LastStudent { get; init; } = AnalysisMetadata.LocalHeuristicModelVersion;
+        public string LastStudent { get; init; } = AnalysisMetadata.LocalOnnxModelVersion;
         public string? LastError { get; init; }
 
         public string ToDisplayString()

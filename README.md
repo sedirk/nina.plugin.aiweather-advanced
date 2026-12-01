@@ -2,11 +2,11 @@
 
 [简体中文](README.zh-CN.md) | English
 
-**Sky Sentinel 1.36.0.1** is the independently named successor to this repository's
+**Sky Sentinel 1.37.0.0** is the independently named successor to this repository's
 AI Weather Advanced fork, maintained by **sedirk** and derived from **Michele Bergo's AI Weather**.
 It uses its own GUID, assembly, safety-device ID and settings group. Existing settings
 are imported once without overwriting the legacy group. See the [release and migration guide](docs/RELEASE_1.36.0.1.md).
-The repository URL is unchanged; this is not the upstream author's release.
+Version 1.37 adds the v2 local model, Gemini 4 Hydrogen in the free pool and two monitoring fixes from upstream AI Weather 1.16.1. [Release notes](docs/RELEASE_1.37.0.0.md)
 
 A plugin for [N.I.N.A.](https://nighttime-imaging.eu/) (Nighttime Imaging 'N' Astronomy) that uses artificial intelligence to analyze images from all-sky cameras and determine real-time weather conditions. It integrates directly with NINA's safety monitoring system to automatically protect your astronomy equipment when conditions become unsafe.
 
@@ -58,11 +58,11 @@ late frames still feed ADVANCED's aggregated warning and preview-recovery watchd
 
 | Provider | Models | Requirements |
 |----------|--------|--------------|
-| **Local** | Bundled site-trained MobileNetV3 ONNX model | None (works offline on CPU) |
+| **Local** | Bundled site-trained MobileNetV3 v2 ONNX model | None (works offline on CPU) |
 | **GitHub Models** | ⚠️ Retired by GitHub on July 30, 2026 — no longer works; analyses fall back to Local | — |
 | **OpenAI** | Listed vision models or a custom vision-model ID | API key |
 | **Google Gemini** | One operator-selected model; no automatic switching, retry, rotation, downgrade or backoff | Billed-project API key |
-| **Google Gemini Free** | Reorderable Flash/Lite model pool with per-model quota circuits and configurable full-pool cycles | Free-tier API key |
+| **Google Gemini Free** | Reorderable Gemini model pool with per-model quota circuits and configurable full-pool cycles | Free-tier API key |
 | **Anthropic Claude** | Claude models returned by the API; default Haiku 5.5 | API key |
 | **Ollama / Custom** | Any vision model served by Ollama, LM Studio, llama.cpp or LocalAI (e.g. LLaVA, Qwen2.5-VL) | Local server URL (no API key) |
 
@@ -146,7 +146,7 @@ In the plugin options, choose the capture mode that matches your camera:
 
 ### 2. Choose an AI Provider
 
-- **Local** requires no setup and works offline. It runs the bundled site-trained MobileNetV3 ONNX model on CPU to estimate cloud coverage and classify weather conditions. This first feasibility model is camera/site-specific and is not a substitute for an independent physical rain or humidity sensor.
+- **Local** requires no setup and works offline. It runs MobileNetV3 v2 on CPU to estimate cloud coverage and classify weather conditions. Training and evaluation used the same fixed observatory camera. See the [release notes](docs/RELEASE_1.37.0.0.md) for accuracy and rain coverage.
 - **Google Gemini Free** is the best-effort free-tier choice: enter a free-project key and tune the ordered model pool if needed. **Google Gemini** is the strict single-model choice for a billed project. Keys can be created in [Google AI Studio](https://aistudio.google.com/apikey).
 - **OpenAI** and **Anthropic** require their respective API keys from each provider's developer portal.
 - **GitHub Models** was retired by GitHub on July 30, 2026 and no longer works for anyone; if selected, analyses fall back to the bundled Local ONNX model.
@@ -348,7 +348,7 @@ is separate from this derivative project.
 
 ## License
 
-Current upstream-derived code includes the MPL-2.0 changes merged from upstream 1.16.0.0.
+Current upstream-derived code includes the MPL-2.0 changes through upstream 1.16.1.0.
 See [LICENSE](LICENSE) and the original author's [NOTICE](NOTICE). Historical MIT notices
 are retained in [LICENSE-MIT-legacy](LICENSE-MIT-legacy).
 
