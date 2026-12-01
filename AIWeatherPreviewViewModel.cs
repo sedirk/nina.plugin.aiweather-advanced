@@ -309,6 +309,7 @@ namespace AIWeather
                     }
                 }
                 else if (e.PropertyName == nameof(AIWeatherSafetyMonitor.IsSafe)
+                         || e.PropertyName == nameof(AIWeatherSafetyMonitor.LatestCapturePath)
                          || e.PropertyName == nameof(AIWeatherSafetyMonitor.IsSolarAltitudeSuspended)
                          || e.PropertyName == nameof(AIWeatherSafetyMonitor.CurrentSunAltitude)
                          || e.PropertyName == nameof(AIWeatherSafetyMonitor.SunAltitudeLimitDegrees)
@@ -1109,11 +1110,12 @@ namespace AIWeather
 
             if (loadImage)
             {
-                var imagePath = GetLatestCaptureImage();
+                var imagePath = _safetyMonitor.GetCapturePath(result);
                 if (!string.IsNullOrEmpty(imagePath) && File.Exists(imagePath))
                 {
-                    await LoadImageAsync(imagePath);
+                    await LoadImageAsync(imagePath, result);
                 }
+                else CurrentImage = null;
             }
 
             RaiseAllAnalysisProperties();
@@ -1161,14 +1163,10 @@ namespace AIWeather
                 CaptureTimestamp = DateTime.Now;
                 LastUpdate = DateTime.Now;
 
-                // Give a moment for the image to be saved to disk
-                await Task.Delay(500);
-                
-                // Load the most recent image
-                var imagePath = GetLatestCaptureImage();
+                var imagePath = _safetyMonitor.GetCapturePath(result);
                 if (!string.IsNullOrEmpty(imagePath) && File.Exists(imagePath))
                 {
-                    await LoadImageAsync(imagePath);
+                    await LoadImageAsync(imagePath, result);
                     AddLog(UiLocalization.Text("Log.CaptureSuccess"));
                     AddLog(UiLocalization.Text(
                         "Log.Analysis",
@@ -1185,7 +1183,8 @@ namespace AIWeather
                 }
                 else
                 {
-                    Logger.Warning($"Image file not found. Looking in temp path, found: {imagePath ?? "null"}");
+                    CurrentImage = null;
+                    Logger.Warning("No local capture available for this analysis result");
                     AddLog(UiLocalization.Text("Log.ImageMissing"));
                     StatusMessage = UiLocalization.Text("Runtime.ImageMissing");
                 }
@@ -1294,7 +1293,7 @@ namespace AIWeather
             }
         }
 
-        private async Task LoadImageAsync(string imagePath)
+        private async Task LoadImageAsync(string imagePath, WeatherAnalysisResult result)
         {
             BitmapImage? bitmap = null;
 
@@ -1325,6 +1324,7 @@ namespace AIWeather
             {
                 RunOnUiThread(() => 
                 { 
+                    if (!ReferenceEquals(result, _currentAnalysis)) return;
                     CurrentImage = bitmap;
                     Logger.Info("CurrentImage property set on UI thread");
                 });
@@ -1332,37 +1332,6 @@ namespace AIWeather
             else
             {
                 Logger.Warning("Bitmap is null, CurrentImage not set");
-            }
-        }
-
-        private string? GetLatestCaptureImage()
-        {
-            try
-            {
-                var captureDir = AIWeatherSafetyMonitor.CaptureFolder;
-                Logger.Info($"Looking for images in: {captureDir}");
-                
-                if (!Directory.Exists(captureDir))
-                {
-                    Logger.Warning($"Capture directory does not exist: {captureDir}");
-                    return null;
-                }
-
-                var files = Directory.GetFiles(captureDir, "capture_*.jpg");
-                Logger.Info($"Found {files.Length} capture files in directory");
-                
-                if (files.Length == 0)
-                    return null;
-
-                Array.Sort(files);
-                var latestFile = files[files.Length - 1];
-                Logger.Info($"Latest capture file: {latestFile}");
-                return latestFile;
-            }
-            catch (Exception ex)
-            {
-                Logger.Error($"Error getting latest capture image: {ex.Message}", ex);
-                return null;
             }
         }
 

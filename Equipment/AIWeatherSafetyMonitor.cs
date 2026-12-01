@@ -32,7 +32,16 @@ namespace AIWeather.Equipment
         private readonly TeacherStudentDatasetRecorder _datasetRecorder;
         private IWeatherAnalysisService _analysisService;
         private IWeatherAnalysisService? _initializedAnalysisService;
-        private Timer? _monitoringTimer;
+        private ITimer? _monitoringTimer;
+        private readonly object _monitoringTimerGate = new();
+        private TimeSpan _scheduledInterval;
+        internal TimeProvider MonitoringClock { get; init; } = TimeProvider.System;
+        internal string CapturesFolder { get; init; } = CaptureFolder;
+        private sealed record PreviewCapture(WeatherAnalysisResult Result, string Path);
+        private PreviewCapture? _previewCapture;
+        internal string? LatestCapturePath => _previewCapture?.Path;
+        internal string? GetCapturePath(WeatherAnalysisResult result) =>
+            _previewCapture is { } capture && ReferenceEquals(capture.Result, result) ? capture.Path : null;
         private WeatherAnalysisResult? _lastResult;
         private Bitmap? _lastImage;
         private bool _isMonitoring = false;
@@ -126,44 +135,61 @@ namespace AIWeather.Equipment
             };
             
             // Subscribe to settings changes
-            if (observeSettings) Properties.Settings.Default.PropertyChanged += (s, e) =>
+            if (observeSettings) Properties.Settings.Default.PropertyChanged += OnSettingsChanged;
+        }
+
+        private void OnSettingsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            // Conservative invalidation: never reuse a result from before a settings
+            // change (including credentials, source, prompt, thresholds and sync cache).
+            Interlocked.Increment(ref _analysisConfigurationRevision);
+            if (e.PropertyName == nameof(Properties.Settings.Default.UseGitHubModels)
+                || e.PropertyName == nameof(Properties.Settings.Default.AnalysisProvider)
+                || e.PropertyName == nameof(Properties.Settings.Default.SelectedModel)
+                || e.PropertyName == nameof(Properties.Settings.Default.GitHubToken)
+                || e.PropertyName == nameof(Properties.Settings.Default.OpenAIKey)
+                || e.PropertyName == nameof(Properties.Settings.Default.GeminiKey)
+                || e.PropertyName == nameof(Properties.Settings.Default.GeminiRequestEveryChecks)
+                || e.PropertyName == nameof(Properties.Settings.Default.GeminiFreeModelOrder)
+                || e.PropertyName == nameof(Properties.Settings.Default.GeminiFreeCycleCount)
+                || e.PropertyName == nameof(Properties.Settings.Default.GeminiPaidKey)
+                || e.PropertyName == nameof(Properties.Settings.Default.GeminiPaidRequestEveryChecks)
+                || e.PropertyName == nameof(Properties.Settings.Default.AnthropicKey))
             {
-                // Conservative invalidation: never reuse a result from before a settings
-                // change (including credentials, source, prompt, thresholds and sync cache).
-                Interlocked.Increment(ref _analysisConfigurationRevision);
-                if (e.PropertyName == nameof(Properties.Settings.Default.UseGitHubModels)
-                    || e.PropertyName == nameof(Properties.Settings.Default.AnalysisProvider)
-                    || e.PropertyName == nameof(Properties.Settings.Default.SelectedModel)
-                    || e.PropertyName == nameof(Properties.Settings.Default.GitHubToken)
-                    || e.PropertyName == nameof(Properties.Settings.Default.OpenAIKey)
-                    || e.PropertyName == nameof(Properties.Settings.Default.GeminiKey)
-                    || e.PropertyName == nameof(Properties.Settings.Default.GeminiRequestEveryChecks)
-                    || e.PropertyName == nameof(Properties.Settings.Default.GeminiFreeModelOrder)
-                    || e.PropertyName == nameof(Properties.Settings.Default.GeminiFreeCycleCount)
-                    || e.PropertyName == nameof(Properties.Settings.Default.GeminiPaidKey)
-                    || e.PropertyName == nameof(Properties.Settings.Default.GeminiPaidRequestEveryChecks)
-                    || e.PropertyName == nameof(Properties.Settings.Default.AnthropicKey))
-                {
-                    UpdateAnalysisService();
-                }
+                UpdateAnalysisService();
+            }
 
-                if (!string.IsNullOrWhiteSpace(e.PropertyName)
-                    && e.PropertyName.StartsWith("Dataset", StringComparison.Ordinal))
+            if (e.PropertyName is nameof(Properties.Settings.Default.CheckIntervalMinutes)
+                or nameof(Properties.Settings.Default.ClusterPollSeconds))
+            {
+                lock (_monitoringTimerGate)
                 {
-                    _datasetRecorder.NotifyConfigurationChanged();
-                    RaisePropertyChanged(nameof(DatasetStatus));
-                    RaisePropertyChanged(nameof(DatasetStatusText));
+                    var interval = ConfiguredMonitoringInterval();
+                    if (_monitoringTimer != null && interval != _scheduledInterval)
+                    {
+                        _monitoringTimer.Change(interval, interval);
+                        _scheduledInterval = interval;
+                        Logger.Info($"Monitoring interval changed to {interval}; next check in {interval}");
+                    }
                 }
+            }
 
-                if (e.PropertyName == nameof(Properties.Settings.Default.UseSunAltitudeLimit)
-                    || e.PropertyName == nameof(Properties.Settings.Default.SunAltitudeLimitDegrees))
-                {
-                    RaisePropertyChanged(nameof(IsSolarAltitudeSuspended));
-                    RaisePropertyChanged(nameof(CurrentSunAltitude));
-                    RaisePropertyChanged(nameof(SunAltitudeLimitDegrees));
-                    RequestImmediateWeatherCheck();
-                }
-            };
+            if (!string.IsNullOrWhiteSpace(e.PropertyName)
+                && e.PropertyName.StartsWith("Dataset", StringComparison.Ordinal))
+            {
+                _datasetRecorder.NotifyConfigurationChanged();
+                RaisePropertyChanged(nameof(DatasetStatus));
+                RaisePropertyChanged(nameof(DatasetStatusText));
+            }
+
+            if (e.PropertyName == nameof(Properties.Settings.Default.UseSunAltitudeLimit)
+                || e.PropertyName == nameof(Properties.Settings.Default.SunAltitudeLimitDegrees))
+            {
+                RaisePropertyChanged(nameof(IsSolarAltitudeSuspended));
+                RaisePropertyChanged(nameof(CurrentSunAltitude));
+                RaisePropertyChanged(nameof(SunAltitudeLimitDegrees));
+                RequestImmediateWeatherCheck();
+            }
         }
 
         /// <summary>
@@ -1592,83 +1618,63 @@ namespace AIWeather.Equipment
 
         #endregion
 
+        private TimeSpan ConfiguredMonitoringInterval() =>
+            _connectedNodeMode == ClusterNodeMode.Replica
+                ? TimeSpan.FromSeconds(Math.Clamp(Properties.Settings.Default.ClusterPollSeconds, 1, 300))
+                : TimeSpan.FromMinutes(EffectiveCheckIntervalMinutes());
+
         private void StartPeriodicMonitoring()
         {
-            if (_isMonitoring) return;
-
-            _cts = new CancellationTokenSource();
-            var monitoringToken = _cts.Token;
-            _isMonitoring = true;
-
-            var replicaMode = _connectedNodeMode == ClusterNodeMode.Replica;
-            var intervalValue = replicaMode
-                ? Math.Clamp(Properties.Settings.Default.ClusterPollSeconds, 1, 300)
-                : EffectiveCheckIntervalMinutes();
-            var interval = replicaMode
-                ? TimeSpan.FromSeconds(intervalValue)
-                : TimeSpan.FromMinutes(intervalValue);
-            var intervalDescription = replicaMode
-                ? $"{intervalValue} seconds"
-                : $"{intervalValue} minutes";
-
-            var captureMode = EffectiveCaptureMode();
-            Logger.Debug($"Starting periodic monitoring every {intervalDescription} (node: {_connectedNodeMode}, capture: {captureMode})");
-
-            _monitoringTimer = new Timer(_ =>
+            lock (_monitoringTimerGate)
             {
-                var currentMode = EffectiveCaptureMode();
-                Logger.Debug($"Timer fired - Interval: {intervalDescription}, node: {_connectedNodeMode}, capture: {currentMode}");
-                
-                if (monitoringToken.IsCancellationRequested)
-                {
-                    Logger.Warning("Timer fired but cancellation was requested - skipping");
-                    return;
-                }
+                if (_isMonitoring) return;
 
-                try
+                _cts = new CancellationTokenSource();
+                var monitoringToken = _cts.Token;
+                _isMonitoring = true;
+                _scheduledInterval = ConfiguredMonitoringInterval();
+                _monitoringTimer = MonitoringClock.CreateTimer(state => { _ = RunMonitoringCycleAsync(monitoringToken); },
+                    null, TimeSpan.Zero, _scheduledInterval);
+                Logger.Debug($"Starting periodic monitoring every {_scheduledInterval} (node: {_connectedNodeMode}, capture: {EffectiveCaptureMode()})");
+            }
+        }
+
+        private async Task RunMonitoringCycleAsync(CancellationToken monitoringToken)
+        {
+            try
+            {
+                monitoringToken.ThrowIfCancellationRequested();
+                Logger.Debug($"Running periodic check (node: {_connectedNodeMode}, capture: {EffectiveCaptureMode()})");
+                if (_connectedNodeMode == ClusterNodeMode.Replica)
                 {
-                    Logger.Debug($"Launching weather check task from timer (Mode: {currentMode})");
-                    Task.Run(async () =>
-                    {
-                        try
-                        {
-                            Logger.Debug($"Executing periodic weather check (Mode: {currentMode})");
-                            if (_connectedNodeMode == ClusterNodeMode.Replica)
-                            {
-                                await RunReplicaCycleAsync(monitoringToken, forceLocalCheck: false);
-                            }
-                            else
-                            {
-                                await PerformWeatherCheckAsync(monitoringToken);
-                            }
-                            Logger.Debug($"Monitoring cycle complete - next check in {intervalDescription}");
-                        }
-                        catch (OperationCanceledException) when (monitoringToken.IsCancellationRequested)
-                        {
-                            // Our own stop, not a failure: monitoring was switched off mid-check.
-                            Logger.Info("Weather check cancelled because monitoring stopped");
-                        }
-                        catch (Exception ex)
-                        {
-                            Logger.Error($"Error in periodic weather check: {ex.Message}", ex);
-                        }
-                    });
+                    await RunReplicaCycleAsync(monitoringToken, forceLocalCheck: false);
                 }
-                catch (Exception ex)
+                else
                 {
-                    Logger.Error($"Failed to start weather check task: {ex.Message}", ex);
+                    await PerformWeatherCheckAsync(monitoringToken, skipIfBusy: true);
                 }
-            }, null, TimeSpan.Zero, interval);
-            
-            Logger.Debug($"Timer created and started - first check will run immediately");
+            }
+            catch (OperationCanceledException) when (monitoringToken.IsCancellationRequested)
+            {
+                Logger.Info("Weather check cancelled because monitoring stopped");
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"Error in periodic weather check: {ex.Message}", ex);
+            }
         }
 
         private void StopPeriodicMonitoring()
         {
-            _isMonitoring = false;
-            _cts?.Cancel();
-            _monitoringTimer?.Dispose();
-            _monitoringTimer = null;
+            CancellationTokenSource? cancellation;
+            lock (_monitoringTimerGate)
+            {
+                _isMonitoring = false;
+                _monitoringTimer?.Dispose();
+                _monitoringTimer = null;
+                cancellation = _cts;
+            }
+            cancellation?.Cancel();
             Logger.Info("Stopped periodic monitoring");
         }
 
@@ -1808,9 +1814,13 @@ namespace AIWeather.Equipment
             }
         }
 
-        private async Task PerformWeatherCheckAsync(CancellationToken cancellationToken, bool reuseRecent = false)
+        private async Task PerformWeatherCheckAsync(CancellationToken cancellationToken, bool reuseRecent = false, bool skipIfBusy = false)
         {
-            await _checkGate.WaitAsync(cancellationToken);
+            if (!await _checkGate.WaitAsync(skipIfBusy ? 0 : Timeout.Infinite, cancellationToken))
+            {
+                Logger.Debug("Skipping periodic weather check while the previous check is still running");
+                return;
+            }
             Bitmap? frame = null;
             try
             {
@@ -1923,6 +1933,7 @@ namespace AIWeather.Equipment
                     return confirmation.EffectiveResult;
                 });
                 cancellationToken.ThrowIfCancellationRequested();
+                _previewCapture = null;
                 _lastAnalysisBundle = analysis;
                 _lastAstroContext = astroContext;
                 _lastImage?.Dispose();
@@ -1958,16 +1969,16 @@ namespace AIWeather.Equipment
                         $"{analysis.Student.CloudCoverage:F1}%, difference: {difference:F1}%");
                 }
 
-                // Save frame for debugging/logging (optional)
-                var captureFolder = CaptureFolder;
-                var imagePath = Path.Combine(
-                    captureFolder,
-                    $"capture_{DateTime.Now:yyyyMMdd_HHmmss}.jpg");
-
-                // Save image (HTTP/Folder modes only, RTSP handled above)
-                await _captureService.SaveImageAsync(frame, imagePath, cancellationToken);
-
-                PruneCaptureFolder(captureFolder);
+                // Weather and the status file have already been published. Only notify the
+                // preview when the exact frame behind that verdict is complete on disk.
+                var imagePath = Path.Combine(CapturesFolder, $"capture_{DateTime.Now:yyyyMMdd_HHmmss_fffffff}.jpg");
+                if (await _captureService.SaveImageAsync(frame, imagePath, cancellationToken))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    _previewCapture = new PreviewCapture(result, imagePath);
+                    RaisePropertyChanged(nameof(LatestCapturePath));
+                    PruneCaptureFolder(CapturesFolder);
+                }
 
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -2093,6 +2104,7 @@ namespace AIWeather.Equipment
 
         public Task ShutdownAsync()
         {
+            Properties.Settings.Default.PropertyChanged -= OnSettingsChanged;
             StopPeriodicMonitoring();
             StopClusterTransport();
             UnsubscribeGuider();
