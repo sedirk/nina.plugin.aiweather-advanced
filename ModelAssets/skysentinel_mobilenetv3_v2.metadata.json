@@ -1,0 +1,84 @@
+{
+  "formatVersion": 1,
+  "modelId": "skysentinel-mobilenetv3-v2",
+  "architecture": "MobileNetV3-Large multitask",
+  "input": {
+    "name": "image",
+    "layout": "NCHW",
+    "shape": [
+      "batch",
+      3,
+      216,
+      384
+    ],
+    "colorOrder": "RGB",
+    "resize": "bilinear",
+    "scale": "uint8 to float32 [0,1]",
+    "normalizationMean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "normalizationStd": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "outputs": {
+    "cloud_coverage_pct": {
+      "shape": [
+        "batch"
+      ],
+      "description": "sigmoid regression output scaled to 0..100"
+    },
+    "ordinal_logits": {
+      "shape": [
+        "batch",
+        5
+      ],
+      "thresholdsPct": [
+        10,
+        30,
+        50,
+        70,
+        90
+      ],
+      "description": "sigmoid probability means cloud coverage >= threshold"
+    },
+    "condition_logits": {
+      "shape": [
+        "batch",
+        6
+      ],
+      "classOrder": [
+        "Clear",
+        "PartlyCloudy",
+        "MostlyCloudy",
+        "Overcast",
+        "Foggy",
+        "Rainy"
+      ]
+    },
+    "rain_fog_logits": {
+      "shape": [
+        "batch",
+        2
+      ],
+      "classOrder": [
+        "rain",
+        "fog"
+      ]
+    }
+  },
+  "onnx": {
+    "file": "skysentinel_mobilenetv3_v2.onnx",
+    "opset": 18,
+    "bytes": 13878997,
+    "sha256": "a87a7fb6f3068a53ee677e8d6a53a65c2b43920323a18ccad10d51e124ad3b7d"
+  },
+  "preprocessing": "System.Drawing Bitmap decoded, Graphics.DrawImage Bilinear + PixelOffsetMode.Half matching Sky Sentinel 1.36.0.1; NCHW float32 RGB after channel normalization.",
+  "validation": "skysentinel_mobilenetv3_v2.metrics.json",
+  "labels": "Teacher labels with machine visual review of large disagreements on this camera. Station deployment has not been changed.",
+  "limitations": "No positive rain samples on the validation or test nights. Cloud MAE improved; at 80% cloud threshold false-safe counts increased from 6 to 11 on 488 test frames. Static thresholds, no temporal hysteresis or external sensors."
+}
